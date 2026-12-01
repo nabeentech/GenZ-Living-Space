@@ -60,9 +60,9 @@ export async function POST(req: Request) {
     }
 
     const cleanGovtId = typeof guestGovtId === "string" ? guestGovtId.trim() : "";
-    if (!/^\d{12}$/.test(cleanGovtId)) {
+    if (cleanGovtId && !/^\d{12}$/.test(cleanGovtId)) {
       return NextResponse.json(
-        { success: false, message: "Primary guest: a valid 12-digit Aadhaar number is required." },
+        { success: false, message: "Primary guest: Aadhaar number must be 12 digits if provided." },
         { status: 400 }
       );
     }
@@ -341,8 +341,8 @@ export async function POST(req: Request) {
             phone: guestPhone,
             gender: guestGender,
             dateOfBirth: guestDateOfBirth ? new Date(guestDateOfBirth) : null,
-            govtIdType: "AADHAAR",
-            govtIdNumber: cleanGovtId,
+            govtIdType: cleanGovtId ? "AADHAAR" : null,
+            govtIdNumber: cleanGovtId || null,
             aadhaarFrontImage: cleanFrontImg,
             aadhaarBackImage: cleanBackImg,
             hasVehicle: Boolean(hasVehicle),
@@ -356,8 +356,8 @@ export async function POST(req: Request) {
         await tx.user.update({
           where: { id: customer.id },
           data: {
-            govtIdType: customer.govtIdType || "AADHAAR",
-            govtIdNumber: customer.govtIdNumber || cleanGovtId,
+            govtIdType: customer.govtIdType || (cleanGovtId ? "AADHAAR" : null),
+            govtIdNumber: customer.govtIdNumber || cleanGovtId || null,
             aadhaarFrontImage: cleanFrontImg || customer.aadhaarFrontImage,
             aadhaarBackImage: cleanBackImg || customer.aadhaarBackImage,
             hasVehicle: Boolean(hasVehicle) || customer.hasVehicle,
@@ -414,7 +414,7 @@ export async function POST(req: Request) {
           guestEmail: emailToUse,
           guestPhone,
           guestGender,
-          guestGovtId,
+          guestGovtId: cleanGovtId || null,
           guestDetails: JSON.stringify(persistedGuestDetails),
           checkInTime: isPastStay ? checkIn : bookingStatus === "CHECKED_IN" ? checkIn : null,
           checkedInBy: bookingStatus === "CHECKED_IN" || isPastStay ? user.name : null,

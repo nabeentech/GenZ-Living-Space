@@ -267,10 +267,7 @@ export const WalkInClient: React.FC<WalkInClientProps> = ({
       if (!guest.name.trim()) return `${label}: name is required.`;
       if (!/^\d{10}$/.test(guest.phone)) return `${label}: enter a valid 10-digit mobile number.`;
       if (guest.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guest.email)) return `${label}: enter a valid email address.`;
-      if (index === 0 && !/^\d{12}$/.test((guest.govtId || "").trim())) {
-        return "Primary guest: enter a valid 12-digit Aadhaar number.";
-      }
-      if (index > 0 && guest.govtId && !/^\d{12}$/.test(guest.govtId.trim())) {
+      if (guest.govtId && !/^\d{12}$/.test(guest.govtId.trim())) {
         return `${label}: Aadhaar number must be exactly 12 digits.`;
       }
       if (guest.dateOfBirth && guest.dateOfBirth > todayStr) return `${label}: date of birth cannot be in the future.`;
@@ -688,16 +685,14 @@ export const WalkInClient: React.FC<WalkInClientProps> = ({
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-indigo-400 mb-1">
-              Aadhaar Number (12 digits) *
+              Aadhaar Number (Optional)
             </label>
             <input
               type="text"
-              required
               inputMode="numeric"
               maxLength={12}
-              pattern="[0-9]{12}"
-              title="Enter exactly 12 digits"
-              placeholder="12-digit Aadhaar number"
+              title="Enter 12 digits (optional)"
+              placeholder="12-digit Aadhaar (optional)"
               value={guestGovtId}
               onChange={(e) => setGuestGovtId(e.target.value.replace(/\D/g, "").slice(0, 12))}
               className="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none"
