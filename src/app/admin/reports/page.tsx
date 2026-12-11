@@ -50,6 +50,8 @@ export default async function AdminReportsPage() {
             hostelId: true,
             securityDeposit: true,
             paidSecurityDeposit: true,
+            serviceFee: true,
+            paidMaintenanceFee: true,
             room: { select: { roomNumber: true } },
           },
         },

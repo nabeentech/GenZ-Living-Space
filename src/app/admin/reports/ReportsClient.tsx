@@ -17,6 +17,7 @@ import {
   TrendingUp,
   TrendingDown,
   Receipt,
+  Wrench,
   RotateCcw,
   ArrowRight,
   AlertTriangle,
@@ -204,44 +205,79 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
 
   const upcomingPending = Math.max(0, totalPendingAllTime - overduePending);
 
-  // Security deposits currently kept safe for active residents
-  const depositsHeldActive = useMemo(() => {
-    return activeBookings
-      .filter((b) => {
-        if (selectedHostelId !== "all" && b.hostelId !== selectedHostelId) return false;
-        if (stayFilter !== "all" && b.stayType !== stayFilter) return false;
-        return true;
-      })
-      .reduce((sum, b) => sum + (b.paidSecurityDeposit || 0), 0);
+  // Security deposits (advance) & maintenance totals currently recorded for active residents
+  const {
+    depositsHeldActive,
+    depositsPendingActive,
+    maintenanceHeldActive,
+    maintenancePendingActive,
+  } = useMemo(() => {
+    let depHeld = 0;
+    let depPend = 0;
+    let maintHeld = 0;
+    let maintPend = 0;
+    for (const b of activeBookings) {
+      if (selectedHostelId !== "all" && b.hostelId !== selectedHostelId) continue;
+      if (stayFilter !== "all" && b.stayType !== stayFilter) continue;
+      const paidDep = b.paidSecurityDeposit || 0;
+      const totalDep = b.securityDeposit || 0;
+      const paidMaint = b.paidMaintenanceFee || 0;
+      const totalMaint = b.serviceFee || 0;
+      depHeld += paidDep;
+      depPend += Math.max(0, totalDep - paidDep);
+      maintHeld += paidMaint;
+      maintPend += Math.max(0, totalMaint - paidMaint);
+    }
+    return {
+      depositsHeldActive: depHeld,
+      depositsPendingActive: depPend,
+      maintenanceHeldActive: maintHeld,
+      maintenancePendingActive: maintPend,
+    };
   }, [activeBookings, selectedHostelId, stayFilter]);
 
-  // Estimate deposit portion inside filteredPayments so "Your Actual Rent Income" is accurate
-  const depositsCollectedInRange = useMemo(() => {
+  // Separate Advance (Deposit) vs Maintenance portions collected inside filteredPayments
+  const { depositsCollectedInRange, maintenanceCollectedInRange } = useMemo(() => {
     let depSum = 0;
+    let maintSum = 0;
     const seenInitialBooking = new Set<string>();
-    // Sort oldest first to attribute initial deposit accurately if metadata missing
     const sorted = [...filteredPayments].sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
     for (const p of sorted) {
+      let meta: any = null;
       if (p.metadata) {
         try {
-          const meta = JSON.parse(p.metadata);
-          if (typeof meta?.depositAllocated === "number") {
-            depSum += meta.depositAllocated;
-            continue;
-          }
+          meta = JSON.parse(p.metadata);
         } catch {
-          // ignore
+          meta = null;
         }
       }
-      if (p.bookingId && !seenInitialBooking.has(p.bookingId)) {
-        seenInitialBooking.add(p.bookingId);
-        const dep = Math.min(p.amount, p.booking?.paidSecurityDeposit || 0);
-        depSum += dep;
+
+      const isFirstSeen = Boolean(p.bookingId && !seenInitialBooking.has(p.bookingId));
+      if (p.bookingId) seenInitialBooking.add(p.bookingId);
+
+      let depPart = 0;
+      if (typeof meta?.depositAllocated === "number") {
+        depPart = meta.depositAllocated;
+      } else if (isFirstSeen) {
+        depPart = Math.min(p.amount, p.booking?.paidSecurityDeposit || 0);
       }
+      depSum += depPart;
+
+      let maintPart = 0;
+      if (typeof meta?.maintenanceAllocated === "number") {
+        maintPart = meta.maintenanceAllocated;
+      } else if (isFirstSeen) {
+        const remaining = Math.max(0, p.amount - depPart);
+        maintPart = Math.min(remaining, p.booking?.paidMaintenanceFee || 0);
+      }
+      maintSum += maintPart;
     }
-    return depSum;
+    return {
+      depositsCollectedInRange: depSum,
+      maintenanceCollectedInRange: maintSum,
+    };
   }, [filteredPayments]);
 
   const refundsGiven = useMemo(
@@ -250,6 +286,7 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
   );
 
   const actualEarnedIncome = Math.max(0, moneyReceived - depositsCollectedInRange - refundsGiven);
+  const actualRentOnlyIncome = Math.max(0, actualEarnedIncome - maintenanceCollectedInRange);
 
   // Expenses in range (matching property & payment mode)
   const filteredPaidExpenses = useMemo(() => {
@@ -348,6 +385,10 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
           .filter((b) => b.hostelId === h.id && (stayFilter === "all" || b.stayType === stayFilter))
           .reduce((s, b) => s + (b.paidSecurityDeposit || 0), 0);
 
+        const maintenance = activeBookings
+          .filter((b) => b.hostelId === h.id && (stayFilter === "all" || b.stayType === stayFilter))
+          .reduce((s, b) => s + (b.paidMaintenanceFee || 0), 0);
+
         const spent = filteredPaidExpenses
           .filter((e) => e.hostelId === h.id)
           .reduce((s, e) => s + e.amount, 0);
@@ -363,6 +404,7 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
           received,
           pending,
           deposits,
+          maintenance,
           spent,
         };
       });
@@ -380,7 +422,8 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
       "Total Billed (INR)",
       "Money Received (INR)",
       "Yet to Come / Pending (INR)",
-      "Total Deposits Kept (INR)",
+      "Advance / Deposits Kept (INR)",
+      "Maintenance Amount (INR)",
       "Money Spent (INR)",
     ];
     const rows = propertySummaries.map((h) => [
@@ -392,12 +435,14 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
       h.received,
       h.pending,
       h.deposits,
+      h.maintenance,
       h.spent,
     ]);
     if (sharedExpensesInRange > 0 && selectedHostelId === "all") {
       rows.push([
         '"Shared / All Properties Expenses"',
         '""',
+        0,
         0,
         0,
         0,
@@ -534,8 +579,8 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
         </div>
       </div>
 
-      {/* 2. Plain-English Money Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* 2. Plain-English Money Cards (3x3 Grid) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* Card 1: Total Bill Amount */}
         <div className="rounded-3xl border border-slate-800 bg-[#111827]/90 p-5 space-y-2">
           <div className="flex items-center justify-between">
@@ -574,7 +619,7 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Your Actual Rent Income */}
+        {/* Card 4: Your Actual Rent + Maintenance Income */}
         <div className="rounded-3xl border border-indigo-500/30 bg-indigo-500/10 p-5 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-indigo-300">4. Your Actual Income</span>
@@ -582,26 +627,40 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
           </div>
           <div className="text-3xl font-black text-indigo-200">₹{actualEarnedIncome.toLocaleString("en-IN")}</div>
           <p className="text-xs text-slate-300">
-            Money received minus guest deposits (₹{depositsCollectedInRange.toLocaleString("en-IN")}) &amp; refunds
+            Rent: ₹{actualRentOnlyIncome.toLocaleString("en-IN")} + Maint: ₹{maintenanceCollectedInRange.toLocaleString("en-IN")} (excludes advance &amp; refunds)
           </p>
         </div>
 
-        {/* Card 5: Total Deposits Kept */}
+        {/* Card 5: Advance Amount / Deposits Kept */}
         <div className="rounded-3xl border border-cyan-500/30 bg-cyan-500/10 p-5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">5. Total Deposits Kept</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">5. Advance / Deposits Kept</span>
             <Shield className="w-4 h-4 text-cyan-400" />
           </div>
           <div className="text-3xl font-black text-cyan-200">₹{depositsHeldActive.toLocaleString("en-IN")}</div>
           <p className="text-xs text-slate-300">
-            Refundable security deposits held for current residents (to return at checkout)
+            Collected in period: ₹{depositsCollectedInRange.toLocaleString("en-IN")}
+            {depositsPendingActive > 0 ? ` · Pending: ₹${depositsPendingActive.toLocaleString("en-IN")}` : " · Refundable at checkout"}
           </p>
         </div>
 
-        {/* Card 6: Refunds Given Back */}
+        {/* Card 6: Maintenance Amount */}
+        <div className="rounded-3xl border border-purple-500/30 bg-purple-500/10 p-5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-purple-300">6. Maintenance Amount</span>
+            <Wrench className="w-4 h-4 text-purple-400" />
+          </div>
+          <div className="text-3xl font-black text-purple-200">₹{maintenanceCollectedInRange.toLocaleString("en-IN")}</div>
+          <p className="text-xs text-slate-300">
+            Active residents paid: ₹{maintenanceHeldActive.toLocaleString("en-IN")}
+            {maintenancePendingActive > 0 ? ` · Pending: ₹${maintenancePendingActive.toLocaleString("en-IN")}` : " · One-time non-refundable"}
+          </p>
+        </div>
+
+        {/* Card 7: Refunds Given Back */}
         <div className="rounded-3xl border border-rose-500/20 bg-rose-500/5 p-5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-rose-300">6. Refunds Given Back</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-rose-300">7. Refunds Given Back</span>
             <RotateCcw className="w-4 h-4 text-rose-400" />
           </div>
           <div className="text-3xl font-black text-rose-300">₹{refundsGiven.toLocaleString("en-IN")}</div>
@@ -610,11 +669,11 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
           </p>
         </div>
 
-        {/* Card 7: Total Money Spent (Expenses) */}
+        {/* Card 8: Total Money Spent (Expenses) */}
         <Link href="/admin/expenses" className="block group">
           <div className="h-full rounded-3xl border border-orange-500/30 bg-orange-500/10 p-5 space-y-2 group-hover:border-orange-400/60 transition">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-orange-300">7. Money Spent (Bills)</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-orange-300">8. Money Spent (Bills)</span>
               <TrendingDown className="w-4 h-4 text-orange-400" />
             </div>
             <div className="text-3xl font-black text-orange-200">
@@ -628,7 +687,7 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
           </div>
         </Link>
 
-        {/* Card 8: Net Profit (Money You Keep) */}
+        {/* Card 9: Net Profit (Money You Keep) */}
         <div
           className={`rounded-3xl border p-5 space-y-2 ${
             netProfit >= 0
@@ -642,7 +701,7 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
                 netProfit >= 0 ? "text-emerald-300" : "text-rose-300"
               }`}
             >
-              8. Net Profit (You Keep)
+              9. Net Profit (You Keep)
             </span>
             <Receipt className={`w-4 h-4 ${netProfit >= 0 ? "text-emerald-400" : "text-rose-400"}`} />
           </div>
@@ -761,7 +820,8 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
                 <th className="p-3">Total Billed</th>
                 <th className="p-3">Money Received</th>
                 <th className="p-3">Yet to Come</th>
-                <th className="p-3">Total Deposits Kept</th>
+                <th className="p-3">Advance Kept</th>
+                <th className="p-3">Maintenance Paid</th>
                 <th className="p-3">Money Spent</th>
               </tr>
             </thead>
@@ -779,12 +839,13 @@ export const ReportsClient: React.FC<ReportsClientProps> = ({
                   <td className="p-3 font-bold text-emerald-300">₹{h.received.toLocaleString("en-IN")}</td>
                   <td className="p-3 font-bold text-amber-300">₹{h.pending.toLocaleString("en-IN")}</td>
                   <td className="p-3 font-semibold text-cyan-300">₹{h.deposits.toLocaleString("en-IN")}</td>
+                  <td className="p-3 font-semibold text-purple-300">₹{h.maintenance.toLocaleString("en-IN")}</td>
                   <td className="p-3 font-semibold text-orange-300">₹{Math.round(h.spent).toLocaleString("en-IN")}</td>
                 </tr>
               ))}
               {sharedExpensesInRange > 0 && selectedHostelId === "all" && (
                 <tr className="bg-slate-900/30">
-                  <td className="p-3 font-semibold text-slate-300" colSpan={6}>
+                  <td className="p-3 font-semibold text-slate-300" colSpan={7}>
                     Common / Shared Expenses (Across All Properties)
                   </td>
                   <td className="p-3 font-bold text-orange-300">
