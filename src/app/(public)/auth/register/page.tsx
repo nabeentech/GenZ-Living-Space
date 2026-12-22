@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import Navbar from "@/components/public/Navbar";
 import Footer from "@/components/public/Footer";
 import Button from "@/components/ui/Button";
@@ -11,7 +10,6 @@ import GoogleSignInButton from "@/components/public/GoogleSignInButton";
 import { Sparkles, Lock, Mail, User, Phone, ArrowRight } from "lucide-react";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [nextPath, setNextPath] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -24,7 +22,14 @@ export default function RegisterPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const value = params.get("next") || "";
-    if (value.startsWith("/") && !value.startsWith("//")) setNextPath(value);
+    const safeNext =
+      value.startsWith("/") &&
+      !value.startsWith("//") &&
+      !value.startsWith("/auth/login") &&
+      !value.startsWith("/auth/register")
+        ? value
+        : "";
+    if (safeNext) setNextPath(safeNext);
 
     const err = params.get("error");
     if (err) {
@@ -41,7 +46,17 @@ export default function RegisterPage() {
       } else {
         setError("Google sign-in could not be completed. Please try again or create an account below.");
       }
+      return;
     }
+
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.user?.role) {
+          window.location.replace(json.user.role === "CUSTOMER" ? (safeNext || "/dashboard") : "/admin");
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -61,10 +76,9 @@ export default function RegisterPage() {
         throw new Error(json.message || "Registration failed");
       }
 
-      router.push(nextPath || "/dashboard");
+      window.location.assign(nextPath || "/dashboard");
     } catch (err: any) {
       setError(err.message || "Something went wrong");
-    } finally {
       setIsLoading(false);
     }
   };

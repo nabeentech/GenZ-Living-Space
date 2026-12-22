@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import Navbar from "@/components/public/Navbar";
 import Footer from "@/components/public/Footer";
 import Button from "@/components/ui/Button";
@@ -22,7 +21,6 @@ const ROLE_REDIRECTS: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  const router = useRouter();
   const [nextPath, setNextPath] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -32,7 +30,14 @@ export default function LoginPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const value = params.get("next") || "";
-    if (value.startsWith("/") && !value.startsWith("//")) setNextPath(value);
+    const safeNext =
+      value.startsWith("/") &&
+      !value.startsWith("//") &&
+      !value.startsWith("/auth/login") &&
+      !value.startsWith("/auth/register")
+        ? value
+        : "";
+    if (safeNext) setNextPath(safeNext);
 
     const err = params.get("error");
     if (err) {
@@ -49,7 +54,20 @@ export default function LoginPage() {
       } else {
         setError("Google sign-in could not be completed. Please try again or use your password.");
       }
+      return;
     }
+
+    // If user is already authenticated, redirect straight to their workspace/dashboard
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const role = json?.user?.role as string | undefined;
+        if (role) {
+          const target = (role && ROLE_REDIRECTS[role]) || safeNext || "/dashboard";
+          window.location.replace(target);
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -70,12 +88,11 @@ export default function LoginPage() {
       }
 
       const role = json.data?.user?.role as string | undefined;
-      // Staff accounts always enter their operations workspace, even when arriving
-      // through a customer booking link.
-      router.push((role && ROLE_REDIRECTS[role]) || nextPath || "/dashboard");
+      // Use full navigation so Next.js clears any stale pre-auth client router redirect cache
+      const target = (role && ROLE_REDIRECTS[role]) || nextPath || "/dashboard";
+      window.location.assign(target);
     } catch (err: any) {
       setError(err.message || "Login failed");
-    } finally {
       setIsLoading(false);
     }
   };
